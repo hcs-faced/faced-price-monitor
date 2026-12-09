@@ -747,15 +747,18 @@ async function readVendorCsv(file) {
   const cols = {
     asin: head.findIndex((h) => /^asin$/i.test(h)),
     // prima le colonne in unità ("Sellable On Hand Units"), poi le altre; mai valori in € o medie
-    sellable: [findCol(head, /(sellable on hand units|unità vendibili)/i, new RegExp("unsellable|non vendibil|" + skip.source, "i")),
-      findCol(head, /(sellable on hand|vendibili disponibili|sellable.*units)/i, new RegExp("unsellable|non vendibil|inventory$|inventario$|" + skip.source, "i"))].find((i) => i >= 0) ?? -1,
-    unsellable: findCol(head, /(unsellable on hand|non vendibil)/i, skip),
+    sellable: [findCol(head, /(sellable on hand units|unità disponibili vendibili|unità vendibili)/i, new RegExp("unsellable|invendibil|non vendibil|" + skip.source, "i")),
+      findCol(head, /(sellable on hand|vendibili disponibili|sellable.*units)/i, new RegExp("unsellable|invendibil|non vendibil|inventory$|inventario|" + skip.source, "i"))].find((i) => i >= 0) ?? -1,
+    unsellable: [findCol(head, /(unsellable on hand units|unità disponibili invendibili|unità.*invendibil|unità.*non vendibil)/i, skip),
+      findCol(head, /(unsellable on hand|invendibil|non vendibil)/i, new RegExp("inventario|inventory$|" + skip.source, "i"))].find((i) => i >= 0) ?? -1,
     openpo: findCol(head, /(open purchase order|ordini d.acquisto aperti|ordini di acquisto aperti|open po)/i, skip),
   };
   // periodo dalle righe iniziali del file, se presente (es. "Viewing Range=[30/11/25 - 06/12/25]")
   const meta = rows.slice(0, hi).flat().join(" ");
   const m = meta.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
   if (m) { const y = m[6].length === 2 ? "20" + m[6] : m[6]; $("#vcEnd").value = `${y}-${m[5].padStart(2, "0")}-${m[4].padStart(2, "0")}`; }
+  if (/Vista distributore=\[(Manifatturiero|Produzione|Manufacturing)/i.test(meta)) $("#vcView").value = "MANUFACTURING";
+  else if (/Vista distributore=\[(Approvvigionamento|Sourcing)/i.test(meta)) $("#vcView").value = "SOURCING";
   const data = rows.slice(hi + 1).filter((r) => r[cols.asin] && /^[A-Z0-9]{10}$/.test(r[cols.asin].trim()))
     .map((r) => ({ asin: r[cols.asin].trim(), sellable: cols.sellable >= 0 ? toInt(r[cols.sellable]) : null,
       unsellable: cols.unsellable >= 0 ? toInt(r[cols.unsellable]) : null, openpo: cols.openpo >= 0 ? toInt(r[cols.openpo]) : null }));
