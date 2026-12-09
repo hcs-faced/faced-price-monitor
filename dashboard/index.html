@@ -108,6 +108,7 @@
     <button data-v="alerts">Tagli oltre 20%</button>
     <button data-v="resellers">Rivenditori</button>
     <button data-v="promos">Bundle</button>
+    <button data-v="stock">Stock Amazon</button>
     <button data-v="manage">Gestione prodotti</button>
   </nav>
   <main id="view"></main>
@@ -662,7 +663,126 @@ function viewRuns() {
   return h + `</tbody></table></div>`;
 }
 
-const views = { overview: viewOverview, matrix: viewMatrix, alerts: viewAlerts, resellers: viewResellers, product: viewProduct, promos: viewPromos,
+// ---------- Stock Amazon (Vendor) ----------
+// Dati: tabella vendor_inventory (report SP-API o CSV di Vendor Central), vista v_vendor_inventory_latest
+const STOCK_STATI = ["senza stock", "senza stock, ordine aperto", "in stock, non in vendita da Amazon", "in stock e in vendita"];
+const stockCls = (s) => (s === "in stock e in vendita" ? "ok" : s === "senza stock, ordine aperto" ? "lim" : "bad");
+const lastSaturday = () => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 1) % 7 || 7)); return d.toISOString().slice(0, 10); };
+async function loadStock() {
+  const { data, error } = await sb.from("v_vendor_inventory_latest").select("*").order("sellable_units", { ascending: true });
+  cache.stock = error ? { error: error.message, rows: [] } : { rows: data || [] };
+  if (state.view === "stock") draw();
+}
+function viewStock() {
+  if (!cache.stock) { loadStock(); return `<h2>Stock Amazon</h2><p class="muted">Caricamento…</p>`; }
+  const all = cache.stock.rows, f = state.sf || "all";
+  const rows = all.filter((r) => f === "all" || r.stato === f);
+  const n = (s) => all.filter((r) => r.stato === s).length;
+  const week = all.map((r) => r.period_end).sort().pop();
+  let h = `<h2>Stock Amazon</h2><p class="desc">Le unità di ogni ASIN nei magazzini di Amazon come Vendor (Amazon.it, vista produttore): vendibili, non vendibili e in ordini d'acquisto aperti, con l'ultima settimana disponibile. Lo stato le incrocia con le offerte rilevate dall'app: <b>in stock, non in vendita da Amazon</b> vuol dire che Amazon ha unità vendibili ma negli ultimi 10 giorni non abbiamo visto un'offerta del venditore Amazon su quell'ASIN. I dati arrivano dal report Vendor di Amazon (automatico, quando l'account Vendor è collegato) oppure dal file CSV di Vendor Central caricato qui sotto.</p>`;
+  if (cache.stock.error) h += `<div class="card err">Dati non disponibili: ${esc(cache.stock.error)}</div>`;
+  h += `<div class="kpis">
+    <div class="kpi"><span>ASIN con dati</span><b>${all.length}</b></div>
+    <div class="kpi"><span>Senza stock</span><b class="${n("senza stock") ? "d-bad" : ""}">${n("senza stock")}</b></div>
+    <div class="kpi"><span>Senza stock, ordine aperto</span><b>${n("senza stock, ordine aperto")}</b></div>
+    <div class="kpi"><span>In stock, non in vendita</span><b class="${n("in stock, non in vendita da Amazon") ? "d-bad" : ""}">${n("in stock, non in vendita da Amazon")}</b></div>
+    <div class="kpi"><span>Settimana</span><b style="font-size:18px">${week ? "fino al " + dt(week) : "—"}</b></div>
+  </div>`;
+  if (all.length) {
+    h += `<div class="row" style="margin:0 0 14px"><label class="f">Mostra<select id="fStock">
+      <option value="all" ${f === "all" ? "selected" : ""}>Tutti (${all.length})</option>
+      ${STOCK_STATI.map((s) => `<option value="${esc(s)}" ${f === s ? "selected" : ""}>${esc(s)} (${n(s)})</option>`).join("")}</select></label></div>
+    <div class="card scroll" style="padding:0"><table><thead><tr><th>Prodotto</th><th>ASIN</th><th>Stato</th><th class="num">Vendibili</th><th class="num">Non vendibili</th><th class="num">PO aperti</th><th class="num">Prezzo Amazon</th><th>Settimana</th><th>Fonte</th></tr></thead><tbody>`;
+    for (const r of rows) h += `<tr><td>${r.product_id ? plink(r, r.product_id) : '<span class="muted">non in catalogo</span>'}</td>
+      <td><a href="https://www.amazon.it/dp/${encodeURIComponent(r.asin)}" target="_blank" rel="noopener">${esc(r.asin)}</a></td>
+      <td><span class="tag ${stockCls(r.stato)}">${esc(r.stato)}</span></td>
+      <td class="num">${r.sellable_units ?? "—"}</td><td class="num">${r.unsellable_units ?? "—"}</td><td class="num">${r.open_po_units ?? "—"}</td>
+      <td class="num">${eur(r.amazon_price)}</td><td>${dt(r.period_start)} – ${dt(r.period_end)}</td><td class="muted">${r.source === "api" ? "automatico" : "CSV"}</td></tr>`;
+    if (!rows.length) h += `<tr><td colspan="9" class="hint">Nessun ASIN con questo stato.</td></tr>`;
+    h += `</tbody></table></div>`;
+  } else if (!cache.stock.error) {
+    h += `<div class="card">Ancora nessun dato. Carica il primo file CSV qui sotto.</div>`;
+  }
+  h += `<div class="card" style="margin-top:20px"><h3>Carica il CSV di Vendor Central</h3>
+    <p class="hint">Vendor Central → Report → Retail Analytics → Inventory, vista distributore <b>Manufacturing</b>, periodo settimanale (domenica–sabato), dettaglio per ASIN → CSV. Il file viene letto qui nel browser; prima di salvare vedi un'anteprima.</p>
+    <div class="row">
+      <label class="f">File CSV<input type="file" id="vcFile" accept=".csv,text/csv"></label>
+      <label class="f">Settimana che finisce il (sabato)<input type="date" id="vcEnd" value="${lastSaturday()}"></label>
+      <label class="f">Vista<select id="vcView"><option value="MANUFACTURING">Manufacturing</option><option value="SOURCING">Sourcing</option></select></label>
+      <label class="f">Account Vendor<input id="vcAcc" value="HCS" style="width:120px"></label>
+    </div>
+    <div id="vcPreview" style="margin-top:12px"></div></div>`;
+  return h;
+}
+
+// CSV: separatore , o ; con virgolette
+function parseCsv(text) {
+  const first = text.split(/\r?\n/).find((l) => /asin/i.test(l)) || "";
+  const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ";" : ",";
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+const toInt = (v) => { const s = String(v ?? "").replace(/[^\d-]/g, ""); return s === "" || s === "-" ? null : parseInt(s, 10); };
+function findCol(head, include, exclude) {
+  return head.findIndex((h) => include.test(h) && !(exclude && exclude.test(h)));
+}
+let vendorCsv = null;
+async function readVendorCsv(file) {
+  const el = $("#vcPreview"); el.innerHTML = `<p class="hint">Lettura…</p>`;
+  const text = (await file.text()).replace(/^\uFEFF/, "");
+  const rows = parseCsv(text);
+  const hi = rows.findIndex((r) => r.some((c) => /^\s*asin\s*$/i.test(c)));
+  if (hi < 0) { el.innerHTML = `<p class="err">Nel file non trovo la colonna ASIN.</p>`; vendorCsv = null; return; }
+  const head = rows[hi].map((c) => c.trim());
+  const skip = /trailing|aged|90|value|valore|€|eur|media|average|%/i;
+  const cols = {
+    asin: head.findIndex((h) => /^asin$/i.test(h)),
+    // prima le colonne in unità ("Sellable On Hand Units"), poi le altre; mai valori in € o medie
+    sellable: [findCol(head, /(sellable on hand units|unità vendibili)/i, new RegExp("unsellable|non vendibil|" + skip.source, "i")),
+      findCol(head, /(sellable on hand|vendibili disponibili|sellable.*units)/i, new RegExp("unsellable|non vendibil|inventory$|inventario$|" + skip.source, "i"))].find((i) => i >= 0) ?? -1,
+    unsellable: findCol(head, /(unsellable on hand|non vendibil)/i, skip),
+    openpo: findCol(head, /(open purchase order|ordini d.acquisto aperti|ordini di acquisto aperti|open po)/i, skip),
+  };
+  // periodo dalle righe iniziali del file, se presente (es. "Viewing Range=[30/11/25 - 06/12/25]")
+  const meta = rows.slice(0, hi).flat().join(" ");
+  const m = meta.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (m) { const y = m[6].length === 2 ? "20" + m[6] : m[6]; $("#vcEnd").value = `${y}-${m[5].padStart(2, "0")}-${m[4].padStart(2, "0")}`; }
+  const data = rows.slice(hi + 1).filter((r) => r[cols.asin] && /^[A-Z0-9]{10}$/.test(r[cols.asin].trim()))
+    .map((r) => ({ asin: r[cols.asin].trim(), sellable: cols.sellable >= 0 ? toInt(r[cols.sellable]) : null,
+      unsellable: cols.unsellable >= 0 ? toInt(r[cols.unsellable]) : null, openpo: cols.openpo >= 0 ? toInt(r[cols.openpo]) : null }));
+  vendorCsv = { data, cols, head };
+  const nm = (i) => (i >= 0 ? `«${esc(head[i])}»` : '<span class="d-bad">non trovata</span>');
+  let h = `<p>Colonne usate: vendibili ${nm(cols.sellable)}, non vendibili ${nm(cols.unsellable)}, PO aperti ${nm(cols.openpo)}. Righe ASIN: <b>${data.length}</b>.${m ? " Periodo letto dal file." : " Controlla la data di fine settimana."}</p>`;
+  h += `<table><thead><tr><th>ASIN</th><th class="num">Vendibili</th><th class="num">Non vendibili</th><th class="num">PO aperti</th></tr></thead><tbody>${data.slice(0, 8).map((r) => `<tr><td>${esc(r.asin)}</td><td class="num">${r.sellable ?? "—"}</td><td class="num">${r.unsellable ?? "—"}</td><td class="num">${r.openpo ?? "—"}</td></tr>`).join("")}</tbody></table>`;
+  h += data.length && cols.sellable >= 0 ? `<div class="row" style="margin-top:10px"><button id="btnVcSave">Salva ${data.length} righe</button><span id="vcMsg" class="hint"></span></div>`
+    : `<p class="err">Non salvo: manca la colonna delle unità vendibili o non ci sono righe con ASIN. Mandami il file e adatto la lettura.</p>`;
+  el.innerHTML = h;
+}
+async function saveVendorCsv() {
+  const msg = $("#vcMsg"); if (!vendorCsv) return;
+  const end = $("#vcEnd").value; if (!end) { msg.textContent = "Indica la data di fine settimana."; return; }
+  const e = new Date(end + "T12:00:00"); const s = new Date(e); s.setDate(e.getDate() - 6);
+  const pid = Object.fromEntries(cache.products.filter((p) => p.asin).map((p) => [p.asin, p.id]));
+  const who = (await sb.auth.getUser()).data.user?.email || null;
+  const rows = vendorCsv.data.map((r) => ({ vendor_account: $("#vcAcc").value.trim() || "HCS", distributor_view: $("#vcView").value,
+    asin: r.asin, product_id: pid[r.asin] ?? null, period_start: s.toISOString().slice(0, 10), period_end: end,
+    sellable_units: r.sellable, unsellable_units: r.unsellable, open_po_units: r.openpo, source: "csv", imported_by: who }));
+  msg.textContent = "Salvataggio…";
+  const { error } = await sb.from("vendor_inventory").upsert(rows, { onConflict: "vendor_account,distributor_view,asin,period_end" });
+  if (error) { msg.textContent = "Non salvato: " + error.message; return; }
+  msg.textContent = `Salvate ${rows.length} righe.`; vendorCsv = null; cache.stock = null; setTimeout(() => draw(), 900);
+}
+
+const views = { overview: viewOverview, matrix: viewMatrix, alerts: viewAlerts, resellers: viewResellers, product: viewProduct, promos: viewPromos, stock: viewStock,
   manage: viewManage, runs: viewRuns };
 
 function draw() { $("#view").innerHTML = views[state.view](); setTimeout(fillSparks, 0); }
@@ -685,6 +805,8 @@ document.addEventListener("change", async (ev) => {
   const t = ev.target;
   if (t.id === "fFound") { state.onlyFound = t.checked; draw(); }
   else if (t.id === "fRes") { state.rf = t.value; draw(); }
+  else if (t.id === "fStock") { state.sf = t.value; draw(); }
+  else if (t.id === "vcFile" && t.files[0]) { readVendorCsv(t.files[0]); }
   else if (t.id === "fAlerts") { state.onlyAlerts = t.checked; draw(); }
   else if (t.dataset.sellerAuth) {
     const v = t.value === "" ? null : t.value === "true";
@@ -744,6 +866,8 @@ document.addEventListener("click", async (ev) => {
     $("#loginErr").textContent = "";
     const { error } = await sb.auth.signInWithPassword({ email: $("#em").value.trim(), password: $("#pw").value });
     if (error) $("#loginErr").textContent = "Accesso non riuscito: controlla email e password.";
+  } else if (t.id === "btnVcSave") {
+    await saveVendorCsv();
   } else if (t.id === "btnOut") {
     await sb.auth.signOut();
   }
