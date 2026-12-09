@@ -16,6 +16,7 @@ import retailers
 import bundles
 import marketplaces
 import amazon
+import amazon_vendor
 
 
 def main() -> int:
@@ -77,6 +78,13 @@ def main() -> int:
                 log.append(f"Amazon inserzioni: {e}")
         else:
             log.append("Amazon saltato: credenziali SP-API non configurate")
+
+        # Stock Amazon Vendor per ASIN: solo se c'è il token dell'account Vendor
+        if amazon_vendor.enabled():
+            try:
+                summary.update(amazon_vendor.collect(log))
+            except Exception as e:  # noqa: BLE001
+                log.append(f"Stock Vendor: {e}")
 
         for i in range(0, len(rows), 200):
             db.insert("observations", rows[i:i + 200])
