@@ -16,7 +16,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,6 +33,8 @@ jobs:
           SPAPI_CLIENT_ID: ${{ secrets.SPAPI_CLIENT_ID }}
           SPAPI_CLIENT_SECRET: ${{ secrets.SPAPI_CLIENT_SECRET }}
           SPAPI_REFRESH_TOKEN: ${{ secrets.SPAPI_REFRESH_TOKEN }}
+          # token dell'account Vendor (stock per ASIN): se manca, lo stock Vendor viene saltato
+          SPAPI_VENDOR_REFRESH_TOKEN: ${{ secrets.SPAPI_VENDOR_REFRESH_TOKEN }}
           # Questi siti bloccano i server di GitHub: li legge il PC dell'ufficio
           # (repository privato hcs-faced/faced-price-collector-local)
           EXCLUDE_SITES: atida,pinalli,sephora
