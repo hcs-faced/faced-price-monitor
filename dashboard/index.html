@@ -665,8 +665,8 @@ function viewRuns() {
 
 // ---------- Stock Amazon (Vendor) ----------
 // Dati: tabella vendor_inventory (report SP-API o CSV di Vendor Central), vista v_vendor_inventory_latest
-const STOCK_STATI = ["senza stock", "senza stock, ordine aperto", "in stock, non in vendita da Amazon", "in stock e in vendita"];
-const stockCls = (s) => (s === "in stock e in vendita" ? "ok" : s === "senza stock, ordine aperto" ? "lim" : "bad");
+const STOCK_STATI = ["senza stock", "senza stock, ordine aperto", "in stock, non in vendita da Amazon", "in stock, ASIN non monitorato", "in stock e in vendita"];
+const stockCls = (s) => (s === "in stock e in vendita" ? "ok" : s === "senza stock, ordine aperto" || s === "in stock, ASIN non monitorato" ? "lim" : "bad");
 const lastSaturday = () => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 1) % 7 || 7)); return d.toISOString().slice(0, 10); };
 async function loadStock() {
   const { data, error } = await sb.from("v_vendor_inventory_latest").select("*").order("sellable_units", { ascending: true });
